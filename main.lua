@@ -41,6 +41,7 @@ local function themeSeq()
 end
 
 -- Настройки запоминаются между запусками
+local favs = {} -- функции, закреплённые на экране
 local HttpService = game:GetService("HttpService")
 local FILE = "UniversalHub.json"
 pcall(function()
@@ -49,10 +50,16 @@ pcall(function()
 		if type(v) == "number" and S[k] then S[k] = v end
 	end
 	if themes[data.Theme] then theme = data.Theme end
+	if type(data.Favs) == "table" then
+		for _, n in ipairs(data.Favs) do favs[n] = true end
+	end
 end)
 local function save()
 	pcall(function()
 		local data = {Theme = theme}
+		local names = {}
+		for n in pairs(favs) do table.insert(names, n) end
+		data.Favs = names
 		for k, v in pairs(S) do data[k] = v end
 		writefile(FILE, HttpService:JSONEncode(data))
 	end)
@@ -147,7 +154,7 @@ end
 -- Защита от случайных касаний: только чистый тап, без сдвига и прокрутки
 local lastTap = 0
 local function bounce(b)
-	if b.Parent:FindFirstChildOfClass("UIListLayout") then return end
+	if not b.Parent or b.Parent:FindFirstChildOfClass("UIListLayout") then return end
 	local sc = b:FindFirstChildOfClass("UIScale") or new("UIScale", {Parent = b})
 	tween(sc, 0.08, {Scale = 0.9})
 	task.delay(0.1, function() tween(sc, 0.25, {Scale = 1}, Enum.EasingStyle.Back) end)
@@ -218,7 +225,7 @@ local avatar = new("ImageLabel", {Image = "rbxthumb://type=AvatarHeadShot&id=" .
 	Size = UDim2.fromOffset(30, 30), Position = UDim2.fromOffset(10, 5), BackgroundColor3 = C.row, Parent = header})
 corner(avatar, 15)
 glow(avatar)
-paint(text("TextLabel", {Text = "Universal Hub", Font = Enum.Font.GothamBold, TextSize = 17,
+paint(text("TextLabel", {Text = "Universal Hub v2", Font = Enum.Font.GothamBold, TextSize = 17,
 	TextColor3 = Color3.new(1, 1, 1), Size = UDim2.new(1, -230, 1, 0), Position = UDim2.fromOffset(48, 0),
 	TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1, Parent = header}))
 local stats = text("TextLabel", {Text = "", TextSize = 11, Size = UDim2.fromOffset(120, 26),
@@ -385,16 +392,30 @@ local function register(name, callback)
 	table.insert(toggles, set)
 end
 
+local starViews, setFav = {}, nil
 local function card(page, name)
 	local r, label = row(page, 52, name, 30)
 	label.Font = Enum.Font.GothamBold
 	text("TextLabel", {Text = hints[name] or "", TextSize = 11, TextColor3 = C.muted,
-		BackgroundTransparency = 1, Size = UDim2.new(1, -90, 0, 18), Position = UDim2.fromOffset(12, 27),
+		BackgroundTransparency = 1, Size = UDim2.new(1, -124, 0, 18), Position = UDim2.fromOffset(12, 27),
 		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = r})
 	local ring = new("UIStroke", {Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 1, Parent = r})
 	paint(ring)
 	if views[name] then
 		table.insert(views[name], function(v) tween(ring, 0.25, {Transparency = v and 0.15 or 1}) end)
+		local star = text("TextButton", {Text = "☆", TextSize = 20, BackgroundTransparency = 1,
+			Size = UDim2.fromOffset(30, 30), Position = UDim2.new(1, -112, 0, 11), Parent = r})
+		local function paintStar()
+			star.Text = favs[name] and "★" or "☆"
+			star.TextColor3 = favs[name] and Color3.fromRGB(255, 210, 60) or C.muted
+		end
+		paintStar()
+		starViews[name] = starViews[name] or {}
+		table.insert(starViews[name], paintStar)
+		tap(star, function()
+			setFav(name, not favs[name])
+			save()
+		end)
 	end
 	return r
 end
@@ -412,6 +433,37 @@ local function gradButton(parent, size, position)
 		b.BackgroundColor3 = active and Color3.new(1, 1, 1) or C.off
 		label.Text = caption
 	end
+end
+
+-- ★ панель быстрых кнопок
+local quick = new("Frame", {Size = UDim2.fromOffset(124, 0), AutomaticSize = Enum.AutomaticSize.Y,
+	Position = UDim2.new(0, 16, 0.45, 0), BackgroundColor3 = C.bg, BackgroundTransparency = 0.15,
+	Visible = false, Parent = gui})
+corner(quick, 14)
+glow(quick)
+list(quick)
+local six = UDim.new(0, 6)
+new("UIPadding", {PaddingTop = six, PaddingBottom = six, PaddingLeft = six, PaddingRight = six, Parent = quick})
+draggable(text("TextLabel", {Text = "★ тяни здесь", TextSize = 11, TextColor3 = C.muted, BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 18), Active = true, Parent = quick}), quick)
+local quickButtons = {}
+setFav = function(name, v)
+	favs[name] = v or nil
+	if quickButtons[name] then
+		quickButtons[name]:Destroy()
+		quickButtons[name] = nil
+	end
+	if v then
+		local b, look = gradButton(quick, UDim2.new(1, 0, 0, 36))
+		quickButtons[name] = b
+		look(on[name] == true, name)
+		tap(b, function() setters[name](not on[name]) end)
+		table.insert(views[name], function(state)
+			if quickButtons[name] == b then look(state, name) end
+		end)
+	end
+	quick.Visible = next(favs) ~= nil
+	for _, paintStar in ipairs(starViews[name] or {}) do paintStar() end
 end
 
 local function toggle(page, name, callback)
@@ -1699,6 +1751,9 @@ local function splash()
 end
 
 -- в MM2 и Violence District сразу открывается их вкладка
+for name in pairs(favs) do
+	if setters[name] then setFav(name, true) end
+end
 local isVD = game:GetService("Teams"):FindFirstChild("Killer") ~= nil
 selectTab(tabs[MM2 and 5 or isVD and 6 or 1])
 splash()
