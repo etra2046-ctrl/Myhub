@@ -225,7 +225,7 @@ local avatar = new("ImageLabel", {Image = "rbxthumb://type=AvatarHeadShot&id=" .
 	Size = UDim2.fromOffset(30, 30), Position = UDim2.fromOffset(10, 5), BackgroundColor3 = C.row, Parent = header})
 corner(avatar, 15)
 glow(avatar)
-paint(text("TextLabel", {Text = "Universal Hub v2", Font = Enum.Font.GothamBold, TextSize = 17,
+paint(text("TextLabel", {Text = "Universal Hub v3", Font = Enum.Font.GothamBold, TextSize = 17,
 	TextColor3 = Color3.new(1, 1, 1), Size = UDim2.new(1, -230, 1, 0), Position = UDim2.fromOffset(48, 0),
 	TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1, Parent = header}))
 local stats = text("TextLabel", {Text = "", TextSize = 11, Size = UDim2.fromOffset(120, 26),
@@ -360,6 +360,8 @@ local hints = {
 	["Auto Skillcheck"] = "Сам жмёт проверку на гене",
 	["ShiftLock Button"] = "Кнопка на экране", ["Crosshair"] = "Прицел по центру",
 	["Murderer Radar"] = "Стрелка на убийцу", ["Gun Alert"] = "Скажет, что выпал пистолет",
+	["Auto Generator"] = "Чинит сам, без скилчеков", ["Murderer Tracer"] = "Зелёная линия: убийца виден",
+	["Danger Alert"] = "Экран краснеет, если он рядом",
 	["VD ESP"] = "Маньяк, игроки, гены, паллеты", ["Killer Alert"] = "Маньяк рядом: скажет",
 	["Shot Check"] = "Виден ли убийца", ["Gun ESP"] = "Где выпал пистолет",
 }
@@ -1382,62 +1384,113 @@ local function mirror(page, name)
 end
 
 -- ========== MM2 ==========
-local sight = text("TextLabel", {Text = "", Size = UDim2.fromOffset(200, 32), AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 46), Visible = false, Parent = gui})
-corner(sight, 16)
-local nextSight, gunMark = 0, nil
-bind(RunService.Heartbeat, function()
-	if not on["Shot Check"] or os.clock() < nextSight then return end
-	nextSight = os.clock() + 0.15
-	local head = LP.Character and LP.Character:FindFirstChild("Head")
-	sight.Text = "Убийца неизвестен"
-	if not head then return end
-	for _, p in ipairs(Players:GetPlayers()) do
-		local root = p ~= LP and holds(p, "Knife") and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-		if root then
-			local params = RaycastParams.new()
-			params.FilterType = Enum.RaycastFilterType.Exclude
-			params.FilterDescendantsInstances = {LP.Character}
-			local hit = workspace:Raycast(head.Position, root.Position - head.Position, params)
-			local clear = not hit or hit.Instance:IsDescendantOf(p.Character)
-			sight.Text = (clear and "🟢 Убийца виден · " or "🔴 Убийца за стеной · ")
-				.. math.floor((root.Position - head.Position).Magnitude)
-		end
-	end
-end)
+local gunMark
 local function updateGun()
 	local gun = workspace:FindFirstChild("GunDrop", true)
-	if gunMark and gunMark.Adornee ~= gun then gunMark:Destroy(); gunMark = nil end
-	if gun and not gunMark then
-		gunMark = new("BoxHandleAdornment", {Adornee = gun, Size = gun.Size * 1.6, AlwaysOnTop = true, ZIndex = 8,
-			Transparency = 0.4, Color3 = Color3.fromRGB(255, 215, 40), Parent = gun})
+	local part = gun and (gun:IsA("BasePart") and gun or gun:FindFirstChildWhichIsA("BasePart", true))
+	if gunMark and gunMark.Adornee ~= part then gunMark:Destroy(); gunMark = nil end
+	if part and not gunMark then
+		gunMark = new("BoxHandleAdornment", {Adornee = part, Size = part.Size * 1.6, AlwaysOnTop = true, ZIndex = 8,
+			Transparency = 0.4, Color3 = Color3.fromRGB(255, 215, 40), Parent = part})
 	end
 end
--- вместо автовыстрела: стрелка на убийцу, стреляешь сам
-local arrow = text("TextLabel", {Text = "▲", TextSize = 34, TextColor3 = Color3.fromRGB(255, 60, 70), BackgroundTransparency = 1,
-	Size = UDim2.fromOffset(40, 40), AnchorPoint = Vector2.new(0.5, 0.5), Visible = false, Parent = gui})
-local far = text("TextLabel", {Text = "", TextStrokeTransparency = 0.2, BackgroundTransparency = 1,
-	Size = UDim2.fromOffset(60, 18), AnchorPoint = Vector2.new(0.5, 0.5), Visible = false, Parent = gui})
-bind(RunService.RenderStepped, function()
-	local target
-	if on["Murderer Radar"] then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LP and p.Character and holds(p, "Knife") then target = p.Character:FindFirstChild("HumanoidRootPart") end
-		end
-	end
-	local _, root = character()
-	local show = (target and root) and true or false
-	arrow.Visible, far.Visible = show, show
-	if not show then return end
-	local rel = workspace.CurrentCamera.CFrame:PointToObjectSpace(target.Position)
-	local a = math.atan2(rel.X, -rel.Z)
-	local x, y = math.sin(a) * 110, -math.cos(a) * 110 - inset.Y / 2
-	arrow.Position, arrow.Rotation = UDim2.new(0.5, x, 0.5, y), math.deg(a)
-	far.Position = UDim2.new(0.5, x, 0.5, y + 28)
-	far.Text = math.floor((target.Position - root.Position).Magnitude) .. " м"
-end)
 bind(workspace.DescendantAdded, function(o)
 	if on["Gun Alert"] and o.Name == "GunDrop" then toast("🔫 Пистолет выпал!") end
+end)
+local function murderer()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character and holds(p, "Knife") then
+			return p.Character:FindFirstChild("HumanoidRootPart"), p.Character:FindFirstChild("Head")
+		end
+	end
+end
+
+-- линия до убийцы: зелёная, когда он на виду (стреляешь сам)
+local line = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Visible = false, Parent = gui})
+local mTag
+local los = RaycastParams.new()
+los.FilterType = Enum.RaycastFilterType.Exclude
+los.RespectCanCollide = true
+bind(RunService.RenderStepped, function()
+	local root, head
+	if on["Murderer Tracer"] then root, head = murderer() end
+	local _, me = character()
+	local myHead = LP.Character and LP.Character:FindFirstChild("Head")
+	if not (root and head and me and myHead) then
+		line.Visible = false
+		if mTag then mTag:Destroy(); mTag = nil end
+		return
+	end
+	los.FilterDescendantsInstances = {LP.Character}
+	local hit = workspace:Raycast(myHead.Position, root.Position - myHead.Position, los)
+	local clear = not hit or hit.Instance:IsDescendantOf(root.Parent)
+	local color = clear and Color3.fromRGB(60, 255, 90) or Color3.fromRGB(255, 60, 70)
+	local cam = workspace.CurrentCamera
+	local vp = cam.ViewportSize
+	local point = cam:WorldToViewportPoint(root.Position)
+	local ex, ey = point.X, point.Y
+	if point.Z < 0 then ex, ey = vp.X - ex, vp.Y end
+	local sx, sy = vp.X / 2, vp.Y - 8
+	local dx, dy = ex - sx, ey - sy
+	line.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 3)
+	line.Position = UDim2.fromOffset(sx + dx / 2, sy + dy / 2 - inset.Y)
+	line.Rotation = math.deg(math.atan2(dy, dx))
+	line.BackgroundColor3 = color
+	line.Visible = true
+	if not mTag or mTag.Adornee ~= head then
+		if mTag then mTag:Destroy() end
+		mTag = new("BillboardGui", {Adornee = head, Size = UDim2.fromOffset(160, 24),
+			StudsOffset = Vector3.new(0, 3.5, 0), AlwaysOnTop = true, Parent = head})
+		text("TextLabel", {Name = "Info", Text = "", Font = Enum.Font.GothamBold, TextSize = 15,
+			TextStrokeTransparency = 0, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = mTag})
+	end
+	mTag.Info.Text, mTag.Info.TextColor3 = "🔪 УБИЙЦА " .. math.floor((root.Position - me.Position).Magnitude), color
+end)
+
+-- предупреждение для MM2 и VD: красные края, направление и сигнал
+local edges = {}
+for _, e in ipairs({
+	{UDim2.new(1, 0, 0, 80), Vector2.new(0, 0), 90}, {UDim2.new(1, 0, 0, 80), Vector2.new(0, 1), -90},
+	{UDim2.new(0, 80, 1, 0), Vector2.new(0, 0), 0}, {UDim2.new(0, 80, 1, 0), Vector2.new(1, 0), 180}}) do
+	local f = new("Frame", {Size = e[1], AnchorPoint = e[2], Position = UDim2.fromScale(e[2].X, e[2].Y),
+		BackgroundColor3 = Color3.fromRGB(255, 25, 35), ZIndex = 0, Visible = false, Parent = gui})
+	new("UIGradient", {Rotation = e[3], Transparency = NumberSequence.new(0, 1), Parent = f})
+	table.insert(edges, f)
+end
+local banner = text("TextLabel", {Text = "", Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.fromOffset(290, 36),
+	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 46), Visible = false, ZIndex = 50, Parent = gui})
+corner(banner, 18)
+new("UIStroke", {Color = Color3.fromRGB(255, 40, 50), Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = banner})
+local ping = new("Sound", {SoundId = "rbxasset://sounds/electronicpingshort.wav", Volume = 1, Parent = gui})
+local wasNear = false
+bind(RunService.RenderStepped, function()
+	local _, me = character()
+	local foe, range
+	if on["Danger Alert"] and me then
+		if MM2 then
+			if not holds(LP, "Knife") then foe, range = murderer(), 40 end
+		elseif not (LP.Team and LP.Team.Name == "Killer") then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LP and p.Team and p.Team.Name == "Killer" and p.Character then
+					foe, range = p.Character:FindFirstChild("HumanoidRootPart"), 55
+				end
+			end
+		end
+	end
+	local dist = foe and (foe.Position - me.Position).Magnitude
+	local near = dist and dist < range or false
+	banner.Visible = near
+	for _, f in ipairs(edges) do f.Visible = near end
+	if near and not wasNear then game:GetService("SoundService"):PlayLocalSound(ping) end
+	wasNear = near
+	if not near then return end
+	local alpha = 1 - dist / range
+	local pulse = 0.5 + 0.5 * math.sin(os.clock() * (6 + alpha * 10))
+	for _, f in ipairs(edges) do f.BackgroundTransparency = 0.75 - alpha * 0.55 - pulse * 0.2 end
+	local rel = workspace.CurrentCamera.CFrame:PointToObjectSpace(foe.Position)
+	local a = math.deg(math.atan2(rel.X, -rel.Z))
+	local side = math.abs(a) < 45 and "впереди ▲" or math.abs(a) > 135 and "сзади ▼" or a > 0 and "справа ▶" or "слева ◀"
+	banner.Text = (MM2 and "⚠ УБИЙЦА " or "⚠ МАНЬЯК ") .. math.floor(dist) .. " м · " .. side
 end)
 section(tMM2, "РОЛИ (ESP в MM2 по цветам)")
 mirror(tMM2, "Player ESP")
@@ -1445,9 +1498,9 @@ mirror(tMM2, "Crosshair")
 toggle(tMM2, "Gun ESP", function(v)
 	if not v and gunMark then gunMark:Destroy(); gunMark = nil end
 end)
-toggle(tMM2, "Murderer Radar")
+toggle(tMM2, "Murderer Tracer")
+toggle(tMM2, "Danger Alert")
 toggle(tMM2, "Gun Alert")
-toggle(tMM2, "Shot Check", function(v) sight.Visible = v end)
 section(tMM2, "ДВИЖЕНИЕ И ТЕЛЕПОРТ")
 mirror(tMM2, "WalkSpeed")
 slider(tMM2, "Скорость", "WalkSpeed", 16, 200)
@@ -1455,7 +1508,7 @@ mirror(tMM2, "JumpPower")
 slider(tMM2, "Прыжок", "JumpPower", 50, 300)
 button(tMM2, "TP к пистолету", function()
 	local gun = workspace:FindFirstChild("GunDrop", true)
-	if gun then teleport(gun.CFrame + Vector3.new(0, 3, 0)) else toast("Пистолет пока не выронили") end
+	if gun then teleport(gun:GetPivot() + Vector3.new(0, 3, 0)) else toast("Пистолет пока не выронили") end
 end)
 
 -- ========== Violence District ==========
@@ -1505,8 +1558,14 @@ local function survivorState(p, c, h)
 	if h.Health < h.MaxHealth then return Color3.fromRGB(255, 225, 40), "Ранен" end
 	return Color3.fromRGB(60, 230, 90), "Жив"
 end
+local fraction = false
+local function progress(g) -- игра может считать и 0..1, и 0..100
+	local v = tonumber(g:GetAttribute("RepairProgress")) or 0
+	if v > 0 and v < 1 then fraction = true end
+	return fraction and v * 100 or v
+end
 local function generatorState(g)
-	local pct = math.clamp(math.floor(tonumber(g:GetAttribute("RepairProgress")) or 0), 0, 100)
+	local pct = math.clamp(math.floor(progress(g)), 0, 100)
 	if pct >= 100 then return Color3.fromRGB(60, 230, 90), "Готов 100%" end
 	if (tonumber(g:GetAttribute("PlayersRepairingCount")) or 0) > 0 then
 		return Color3.fromRGB(255, 140, 30), "Чинят " .. pct .. "%"
@@ -1563,25 +1622,12 @@ local function updateVD()
 	end
 	for _, part in ipairs(pallets) do mark(part, part, Color3.fromRGB(50, 120, 255)) end
 end
-local nextAlert = 0
-bind(RunService.Heartbeat, function()
-	if not on["Killer Alert"] or os.clock() < nextAlert then return end
-	local _, root = character()
-	if not root then return end
-	for _, p in ipairs(Players:GetPlayers()) do
-		local other = p ~= LP and p.Team and p.Team.Name == "Killer" and p.Character
-			and p.Character:FindFirstChild("HumanoidRootPart")
-		if other and (other.Position - root.Position).Magnitude < 45 then
-			nextAlert = os.clock() + 2.5
-			toast("⚠ Маньяк рядом!")
-		end
-	end
-end)
 section(tVD, "ПОДСВЕТКА")
 toggle(tVD, "VD ESP", function(v)
 	if not v then clearVD() end
 end)
-toggle(tVD, "Killer Alert")
+mirror(tVD, "Danger Alert")
+local hook -- перехват проверок навыка
 -- авто-проверка навыка: жмёт, когда стрелка доходит до зоны
 local lineBefore, nextPress = 0, 0
 local function pressSpace()
@@ -1594,7 +1640,7 @@ local function pressSpace()
 	end
 end
 bind(RunService.RenderStepped, function()
-	if not on["Auto Skillcheck"] then return end
+	if hook or not on["Auto Generator"] then return end
 	local pg = LP:FindFirstChild("PlayerGui")
 	local prompt = pg and pg:FindFirstChild("SkillCheckPromptGui")
 	local check = prompt and prompt:FindFirstChild("Check")
@@ -1608,14 +1654,19 @@ bind(RunService.RenderStepped, function()
 		pressSpace()
 	end
 end)
--- автопочинка: только вплотную к генератору и пока стоишь
-local repairing, nextRepair = nil, 0
+-- Auto Generator: чинит сам, проверки навыка не показываются
+local repairing, nextRepair, hidden = nil, 0, {}
+local function remote(name)
+	local r = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+	local g = r and r:FindFirstChild("Generator")
+	return g and g:FindFirstChild(name)
+end
 local function nearestPoint(root)
-	local best, bestDist = nil, 8
+	local best, bestDist = nil, 10
 	for _, gen in ipairs(gens) do
-		if (tonumber(gen:GetAttribute("RepairProgress")) or 0) < 100 then
-			for _, part in ipairs(gen:GetChildren()) do
-				if part:IsA("BasePart") and string.find(part.Name, "GeneratorPoint") then
+		if progress(gen) < 100 then
+			for _, part in ipairs(gen:GetDescendants()) do
+				if part:IsA("BasePart") and string.find(string.lower(part.Name), "generatorpoint") then
 					local d = (part.Position - root.Position).Magnitude
 					if d < bestDist then best, bestDist = part, d end
 				end
@@ -1624,22 +1675,42 @@ local function nearestPoint(root)
 	end
 	return best
 end
+local function restoreChecks()
+	for _, c in ipairs(hidden) do c:Enable() end
+	hidden = {}
+	if hook then hook:Disconnect(); hook = nil end
+end
+local function skipChecks()
+	local trigger, result = remote("SkillCheckEvent"), remote("SkillCheckResultEvent")
+	if not (trigger and result and getconnections) then return end
+	for _, c in ipairs(getconnections(trigger.OnClientEvent)) do
+		c:Disable()
+		table.insert(hidden, c)
+	end
+	hook = trigger.OnClientEvent:Connect(function()
+		task.delay(0.6, function()
+			local _, root = character()
+			local point = repairing or (root and nearestPoint(root))
+			if on["Auto Generator"] and point then
+				result:FireServer("success", 1, point:FindFirstAncestorOfClass("Model"), point)
+			end
+		end)
+	end)
+end
 bind(RunService.Heartbeat, function()
 	if os.clock() < nextRepair then return end
 	nextRepair = os.clock() + 0.25
 	local point
 	local h, root = character()
-	if on["Auto Repair"] and h and h.MoveDirection.Magnitude < 0.1 then
+	if on["Auto Generator"] and h then
 		if os.clock() >= nextScan then
 			nextScan = os.clock() + 4
 			scanMap()
 		end
-		point = nearestPoint(root)
+		if LP.Character:GetAttribute("isRepairing") or h.MoveDirection.Magnitude < 0.1 then point = nearestPoint(root) end
 	end
 	if point == repairing then return end
-	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-	local folder = remotes and remotes:FindFirstChild("Generator")
-	local event = folder and folder:FindFirstChild("RepairEvent")
+	local event = remote("RepairEvent")
 	if event then
 		if repairing then event:FireServer(repairing, false) end
 		if point then event:FireServer(point, true) end
@@ -1649,9 +1720,9 @@ bind(RunService.Heartbeat, function()
 	repairing = point
 end)
 section(tVD, "ГЕНЕРАТОРЫ")
-toggle(tVD, "Auto Repair")
-toggle(tVD, "Auto Skillcheck")
-slider(tVD, "Момент нажатия", "SkillOffset", 80, 130)
+toggle(tVD, "Auto Generator", function(v)
+	if v then skipChecks() else restoreChecks() end
+end)
 section(tVD, "ПОМОЩЬ")
 mirror(tVD, "Speed Hack")
 slider(tVD, "Добавка скорости", "Boost", 5, 150)
