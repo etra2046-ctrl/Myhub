@@ -19,7 +19,7 @@ if env.UniversalHubUnload then pcall(env.UniversalHubUnload) end
 local S = {
 	FlySpeed = 50, Boost = 30, JumpHeight = 40,
 	WalkSpeed = 50, JumpPower = 100, Gravity = 100, FOV = 90,
-	MenuScale = 100, EspRange = 1500, WinScale = 100, DanceSpeed = 1, SpinSpeed = 12, Rocket = 180, EspColor = 1, LiftSpeed = 50, HopMax = 60, SkillOffset = 104,
+	MenuScale = 100, EspRange = 1500, WinScale = 100, DanceSpeed = 1, SpinSpeed = 12, Rocket = 180, EspColor = 1, LiftSpeed = 50, HopMax = 60, SkillOffset = 104, Remember = 0, Ping = 0,
 }
 local on, toggles, conns, saved = {}, {}, {}, {}
 local alive = true
@@ -41,6 +41,7 @@ local function themeSeq()
 end
 
 -- Настройки запоминаются между запусками
+local remembered = {}
 local favs = {} -- функции, закреплённые на экране
 local HttpService = game:GetService("HttpService")
 local FILE = "UniversalHub.json"
@@ -50,6 +51,7 @@ pcall(function()
 		if type(v) == "number" and S[k] then S[k] = v end
 	end
 	if themes[data.Theme] then theme = data.Theme end
+	if type(data.On) == "table" then remembered = data.On end
 	if type(data.Favs) == "table" then
 		for _, n in ipairs(data.Favs) do favs[n] = true end
 	end
@@ -60,6 +62,13 @@ local function save()
 		local names = {}
 		for n in pairs(favs) do table.insert(names, n) end
 		data.Favs = names
+		if S.Remember == 1 then
+			local keep = {}
+			for n, v in pairs(on) do
+				if v then table.insert(keep, n) end
+			end
+			data.On = keep
+		end
 		for k, v in pairs(S) do data[k] = v end
 		writefile(FILE, HttpService:JSONEncode(data))
 	end)
@@ -225,7 +234,7 @@ local avatar = new("ImageLabel", {Image = "rbxthumb://type=AvatarHeadShot&id=" .
 	Size = UDim2.fromOffset(30, 30), Position = UDim2.fromOffset(10, 5), BackgroundColor3 = C.row, Parent = header})
 corner(avatar, 15)
 glow(avatar)
-paint(text("TextLabel", {Text = "Universal Hub v3", Font = Enum.Font.GothamBold, TextSize = 17,
+paint(text("TextLabel", {Text = "Universal Hub v7", Font = Enum.Font.GothamBold, TextSize = 17,
 	TextColor3 = Color3.new(1, 1, 1), Size = UDim2.new(1, -230, 1, 0), Position = UDim2.fromOffset(48, 0),
 	TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1, Parent = header}))
 local stats = text("TextLabel", {Text = "", TextSize = 11, Size = UDim2.fromOffset(120, 26),
@@ -361,7 +370,9 @@ local hints = {
 	["ShiftLock Button"] = "Кнопка на экране", ["Crosshair"] = "Прицел по центру",
 	["Murderer Radar"] = "Стрелка на убийцу", ["Gun Alert"] = "Скажет, что выпал пистолет",
 	["Auto Generator"] = "Чинит сам, без скилчеков", ["Murderer Tracer"] = "Зелёная линия: убийца виден",
-	["Danger Alert"] = "Экран краснеет, если он рядом",
+	["Danger Alert"] = "Стрелка в сторону маньяка",
+	["Auto Heal"] = "Проверки при лечении сам", ["Rescue Alert"] = "Кто на крюке или лежит",
+	["Gen Alert"] = "Где выжившие чинят",
 	["VD ESP"] = "Маньяк, игроки, гены, паллеты", ["Killer Alert"] = "Маньяк рядом: скажет",
 	["Shot Check"] = "Виден ли убийца", ["Gun ESP"] = "Где выпал пистолет",
 }
@@ -388,6 +399,7 @@ local function register(name, callback)
 		end
 		on[name] = v
 		for _, view in ipairs(views[name]) do view(v) end
+		if S.Remember == 1 and alive then save() end
 		if callback then callback(v) end
 	end
 	setters[name] = set
@@ -925,6 +937,8 @@ toggle(tOther, "FullBright", function(v)
 		end
 	else
 		for k, value in pairs(saved.light) do Lighting[k] = value end
+		if saved.atm and saved.atm.Parent then saved.atm.Density = saved.density end
+		saved.atm = nil
 	end
 end)
 local boosted, boostRun = {}, 0
@@ -1015,13 +1029,13 @@ bind(RunService.RenderStepped, function()
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = {LP.Character}
-	local hit = MM2 and workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
-	if hit then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LP and p.Character and hit.Instance:IsDescendantOf(p.Character) and holds(p, "Knife") then
-				color = Color3.fromRGB(60, 255, 90)
-			end
-		end
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+	local model = hit and hit.Instance:FindFirstAncestorOfClass("Model")
+	if MM2 then
+		local p = model and Players:GetPlayerFromCharacter(model)
+		if p and holds(p, "Knife") then color = Color3.fromRGB(60, 255, 90) end
+	elseif model and LP.Team and LP.Team.Name == "Killer" and model:FindFirstChildOfClass("Humanoid") then
+		color = Color3.fromRGB(255, 60, 70)
 	end
 	for _, part in ipairs(crossParts) do part.BackgroundColor3 = color end
 end)
@@ -1383,6 +1397,20 @@ local function mirror(page, name)
 	tap(pill, function() setters[name](not on[name]) end)
 end
 
+do
+	local nextBright = 0
+	bind(RunService.Heartbeat, function()
+		if not on["FullBright"] or os.clock() < nextBright then return end
+		nextBright = os.clock() + 0.5
+		local gray = Color3.fromRGB(180, 180, 180)
+		Lighting.Brightness, Lighting.ClockTime, Lighting.GlobalShadows, Lighting.FogEnd = 2, 14, false, 100000
+		Lighting.Ambient, Lighting.OutdoorAmbient = gray, gray
+		local atm = Lighting:FindFirstChildOfClass("Atmosphere")
+		if atm and saved.atm ~= atm then saved.atm, saved.density = atm, atm.Density end
+		if atm then atm.Density = 0 end
+	end)
+end
+
 -- ========== MM2 ==========
 local gunMark
 local function updateGun()
@@ -1447,51 +1475,6 @@ bind(RunService.RenderStepped, function()
 	mTag.Info.Text, mTag.Info.TextColor3 = "🔪 УБИЙЦА " .. math.floor((root.Position - me.Position).Magnitude), color
 end)
 
--- предупреждение для MM2 и VD: красные края, направление и сигнал
-local edges = {}
-for _, e in ipairs({
-	{UDim2.new(1, 0, 0, 80), Vector2.new(0, 0), 90}, {UDim2.new(1, 0, 0, 80), Vector2.new(0, 1), -90},
-	{UDim2.new(0, 80, 1, 0), Vector2.new(0, 0), 0}, {UDim2.new(0, 80, 1, 0), Vector2.new(1, 0), 180}}) do
-	local f = new("Frame", {Size = e[1], AnchorPoint = e[2], Position = UDim2.fromScale(e[2].X, e[2].Y),
-		BackgroundColor3 = Color3.fromRGB(255, 25, 35), ZIndex = 0, Visible = false, Parent = gui})
-	new("UIGradient", {Rotation = e[3], Transparency = NumberSequence.new(0, 1), Parent = f})
-	table.insert(edges, f)
-end
-local banner = text("TextLabel", {Text = "", Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.fromOffset(290, 36),
-	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 46), Visible = false, ZIndex = 50, Parent = gui})
-corner(banner, 18)
-new("UIStroke", {Color = Color3.fromRGB(255, 40, 50), Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = banner})
-local ping = new("Sound", {SoundId = "rbxasset://sounds/electronicpingshort.wav", Volume = 1, Parent = gui})
-local wasNear = false
-bind(RunService.RenderStepped, function()
-	local _, me = character()
-	local foe, range
-	if on["Danger Alert"] and me then
-		if MM2 then
-			if not holds(LP, "Knife") then foe, range = murderer(), 40 end
-		elseif not (LP.Team and LP.Team.Name == "Killer") then
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= LP and p.Team and p.Team.Name == "Killer" and p.Character then
-					foe, range = p.Character:FindFirstChild("HumanoidRootPart"), 55
-				end
-			end
-		end
-	end
-	local dist = foe and (foe.Position - me.Position).Magnitude
-	local near = dist and dist < range or false
-	banner.Visible = near
-	for _, f in ipairs(edges) do f.Visible = near end
-	if near and not wasNear then game:GetService("SoundService"):PlayLocalSound(ping) end
-	wasNear = near
-	if not near then return end
-	local alpha = 1 - dist / range
-	local pulse = 0.5 + 0.5 * math.sin(os.clock() * (6 + alpha * 10))
-	for _, f in ipairs(edges) do f.BackgroundTransparency = 0.75 - alpha * 0.55 - pulse * 0.2 end
-	local rel = workspace.CurrentCamera.CFrame:PointToObjectSpace(foe.Position)
-	local a = math.deg(math.atan2(rel.X, -rel.Z))
-	local side = math.abs(a) < 45 and "впереди ▲" or math.abs(a) > 135 and "сзади ▼" or a > 0 and "справа ▶" or "слева ◀"
-	banner.Text = (MM2 and "⚠ УБИЙЦА " or "⚠ МАНЬЯК ") .. math.floor(dist) .. " м · " .. side
-end)
 section(tMM2, "РОЛИ (ESP в MM2 по цветам)")
 mirror(tMM2, "Player ESP")
 mirror(tMM2, "Crosshair")
@@ -1558,12 +1541,7 @@ local function survivorState(p, c, h)
 	if h.Health < h.MaxHealth then return Color3.fromRGB(255, 225, 40), "Ранен" end
 	return Color3.fromRGB(60, 230, 90), "Жив"
 end
-local fraction = false
-local function progress(g) -- игра может считать и 0..1, и 0..100
-	local v = tonumber(g:GetAttribute("RepairProgress")) or 0
-	if v > 0 and v < 1 then fraction = true end
-	return fraction and v * 100 or v
-end
+local function progress(g) return tonumber(g:GetAttribute("RepairProgress")) or 0 end
 local function generatorState(g)
 	local pct = math.clamp(math.floor(progress(g)), 0, 100)
 	if pct >= 100 then return Color3.fromRGB(60, 230, 90), "Готов 100%" end
@@ -1573,21 +1551,61 @@ local function generatorState(g)
 	if pct > 0 then return Color3.fromRGB(255, 110, 200), "Начат " .. pct .. "%" end
 	return Color3.new(1, 1, 1), "Генератор 0%"
 end
-local function scanMap()
-	gens, pallets = {}, {}
-	local map = workspace:FindFirstChild("Map") or workspace:FindFirstChild("Map1") or workspace
-	for _, o in ipairs(map:GetDescendants()) do
-		if o:IsA("Model") then
-			local name = string.lower(o.Name)
-			if string.find(name, "generator") then
-				table.insert(gens, o)
-			elseif string.find(name, "pallet") then
-				local part = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
-				if part then table.insert(pallets, part) end
-			end
+local bots, scanning, gates, hooks = {}, false, {}, {}
+local function biggest(m)
+	local best, volume = nil, 0
+	for _, c in ipairs(m:GetDescendants()) do
+		if c:IsA("BasePart") then
+			local v = c.Size.X * c.Size.Y * c.Size.Z
+			if v > volume then best, volume = c, v end
 		end
 	end
+	return best
 end
+-- весь workspace порциями: в новых режимах карта лежит по-разному
+local function scanMap()
+	if scanning then return end
+	scanning = true
+	task.spawn(function()
+		local g, p, b, seen, gt, hk = {}, {}, {}, {}, {}, {}
+		local function pallet(model)
+			if model and not seen[model] then
+				seen[model] = true
+				local part = biggest(model)
+				if part then table.insert(p, part) end
+			end
+		end
+		for i, o in ipairs(workspace:GetDescendants()) do
+			if o:IsA("Model") then
+				local name = string.lower(o.Name)
+				if name == "generator" then table.insert(g, o)
+				elseif string.find(name, "^palletwrong") then pallet(o)
+				elseif name == "gate" or name == "hook" then
+					local part = biggest(o)
+					if part then table.insert(name == "gate" and gt or hk, part) end
+				end
+			elseif o:IsA("BasePart") then
+				if o.Name == "PrimaryPartPallet" then pallet(o.Parent) end
+			elseif o:IsA("Humanoid") and o.Parent and not Players:GetPlayerFromCharacter(o.Parent) then
+				local r = o.Parent:FindFirstChild("HumanoidRootPart")
+				if r and not r.Anchored then table.insert(b, o.Parent) end
+			end
+			if i % 1500 == 0 then task.wait() end
+		end
+		gens, pallets, bots, scanning, gates, hooks = g, p, b, false, gt, hk
+	end)
+end
+local function role(team, c)
+	local t = string.lower(tostring(team or ""))
+	if string.find(t, "spect") or string.find(t, "lobby") then return nil end
+	if string.find(t, "killer") or c:GetAttribute("IsKiller") then return "killer" end
+	return "survivor"
+end
+-- счётчик готовых генераторов (можно перетащить)
+local counter = text("TextButton", {Text = "", Font = Enum.Font.GothamBold, Size = UDim2.fromOffset(86, 28),
+	Position = UDim2.new(1, -96, 0, 44), BackgroundColor3 = C.bg, BackgroundTransparency = 0.25, Visible = false, Parent = gui})
+corner(counter, 14)
+draggable(counter, counter)
 local function updateVD()
 	if os.clock() >= nextScan then
 		nextScan = os.clock() + 4
@@ -1597,20 +1615,30 @@ local function updateVD()
 		if not obj.Parent then marks[obj] = nil end
 	end
 	local _, myRoot = character()
+	local list = {}
 	for _, p in ipairs(Players:GetPlayers()) do
-		local c = p ~= LP and p.Character
-		local h = c and c:FindFirstChildOfClass("Humanoid")
-		local head = c and c:FindFirstChild("Head")
-		local team = p.Team and p.Team.Name
-		if h and head and (team == "Killer" or team == "Survivors") then
+		if p ~= LP and p.Character then table.insert(list, {p.Character, p, p.DisplayName, p.Team and p.Team.Name}) end
+	end
+	for _, m in ipairs(bots) do -- боты на приватном сервере
+		if m.Parent then
+			local team = m:GetAttribute("Team") or (string.find(string.lower(m.Name), "killer") and "Killer")
+			table.insert(list, {m, m, "Бот", team})
+		end
+	end
+	for _, e in ipairs(list) do
+		local c, owner, name, team = e[1], e[2], e[3], e[4]
+		local h = c:FindFirstChildOfClass("Humanoid")
+		local head = c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart")
+		local kind = role(team, c)
+		if h and head and kind then
 			local color, info
-			if team == "Killer" then
+			if kind == "killer" then
 				color, info = Color3.fromHSV(os.clock() * 0.5 % 1, 1, 1), "МАНЬЯК"
 			else
-				color, info = survivorState(p, c, h)
+				color, info = survivorState(owner, c, h)
 			end
 			local far = myRoot and " [" .. math.floor((head.Position - myRoot.Position).Magnitude) .. "]" or ""
-			mark(c, head, color, info .. " " .. p.DisplayName .. far)
+			mark(c, head, color, info .. " " .. name .. far)
 		end
 	end
 	for _, g in ipairs(gens) do
@@ -1621,10 +1649,86 @@ local function updateVD()
 		end
 	end
 	for _, part in ipairs(pallets) do mark(part, part, Color3.fromRGB(50, 120, 255)) end
+	local done = 0
+	for _, g in ipairs(gens) do
+		if progress(g) >= 100 then done = done + 1 end
+	end
+	counter.Text, counter.Visible = "⚙ " .. done .. "/" .. #gens, #gens > 0
+	for _, part in ipairs(gates) do mark(part, part, Color3.fromRGB(255, 230, 130)) end
+	for _, part in ipairs(hooks) do mark(part, part, Color3.fromRGB(180, 40, 70)) end
 end
+-- оповещение о маньяке: маленькая стрелка вокруг центра, только когда он рядом
+do
+	local function label(size, w, h)
+		return text("TextLabel", {Text = "", TextSize = size, Font = Enum.Font.GothamBold, BackgroundTransparency = 1,
+			Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), TextStrokeTransparency = 0.3,
+			Visible = false, ZIndex = 40, Parent = gui})
+	end
+	local arrow, meters = label(30, 34, 34), label(13, 50, 16)
+	arrow.Text = "▲"
+	local ping = new("Sound", {SoundId = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.5, Parent = gui})
+	local shown, nextPing = false, 0
+
+	-- ближайший маньяк: игроки и боты на приватке
+	local function killer(me)
+		if MM2 then
+			if holds(LP, "Knife") then return nil end
+			return (murderer())
+		end
+		if role(LP.Team and LP.Team.Name, LP.Character) == "killer" then return nil end
+		local best, bestDist
+		local function check(c, team)
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if r and role(team, c) == "killer" then
+				local d = (r.Position - me.Position).Magnitude
+				if not bestDist or d < bestDist then best, bestDist = r, d end
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LP then check(p.Character, p.Team and p.Team.Name) end
+		end
+		for _, m in ipairs(bots) do check(m, m:GetAttribute("Team") or m.Name) end
+		return best
+	end
+
+	bind(RunService.RenderStepped, function()
+		local _, me = character()
+		local foe = on["Danger Alert"] and me and killer(me)
+		if on["Danger Alert"] and not MM2 and os.clock() >= nextScan then
+			nextScan = os.clock() + 5
+			scanMap()
+		end
+		local range = MM2 and 40 or 55
+		local dist = foe and (foe.Position - me.Position).Magnitude
+		local near = dist and dist < range + (shown and 8 or 0) or false
+		if near and not shown and S.Ping == 1 and os.clock() > nextPing then
+			nextPing = os.clock() + 10
+			game:GetService("SoundService"):PlayLocalSound(ping)
+		end
+		shown = near
+		arrow.Visible, meters.Visible = near, near
+		if not near then return end
+		local cam = workspace.CurrentCamera
+		local rel = cam.CFrame:PointToObjectSpace(foe.Position)
+		local a = math.atan2(rel.X, -rel.Z)
+		local vp = cam.ViewportSize
+		local cy = vp.Y / 2 - inset.Y
+		local x, y = math.sin(a), -math.cos(a)
+		arrow.Position = UDim2.fromOffset(vp.X / 2 + x * vp.X * 0.2, cy + y * vp.Y * 0.28)
+		meters.Position = UDim2.fromOffset(vp.X / 2 + x * (vp.X * 0.2 - 26), cy + y * (vp.Y * 0.28 - 26))
+		arrow.Rotation = math.deg(a)
+		local t = math.clamp(dist / range, 0, 1)
+		local color = Color3.fromRGB(255, 60 + math.floor(150 * t), 60)
+		arrow.TextColor3, meters.TextColor3 = color, color
+		-- мягко мигает только когда совсем близко
+		arrow.TextTransparency = t < 0.4 and 0.35 * math.abs(math.sin(os.clock() * 5)) or 0.1
+		meters.Text = math.floor(dist) .. " м"
+	end)
+end
+
 section(tVD, "ПОДСВЕТКА")
 toggle(tVD, "VD ESP", function(v)
-	if not v then clearVD() end
+	if not v then clearVD(); counter.Visible = false end
 end)
 mirror(tVD, "Danger Alert")
 local hook -- перехват проверок навыка
@@ -1640,7 +1744,7 @@ local function pressSpace()
 	end
 end
 bind(RunService.RenderStepped, function()
-	if hook or not on["Auto Generator"] then return end
+	if not (on["Auto Heal"] or (on["Auto Generator"] and not hook)) then return end
 	local pg = LP:FindFirstChild("PlayerGui")
 	local prompt = pg and pg:FindFirstChild("SkillCheckPromptGui")
 	local check = prompt and prompt:FindFirstChild("Check")
@@ -1654,75 +1758,152 @@ bind(RunService.RenderStepped, function()
 		pressSpace()
 	end
 end)
--- Auto Generator: чинит сам, проверки навыка не показываются
-local repairing, nextRepair, hidden = nil, 0, {}
-local function remote(name)
-	local r = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-	local g = r and r:FindFirstChild("Generator")
-	return g and g:FindFirstChild(name)
-end
-local function nearestPoint(root)
-	local best, bestDist = nil, 10
-	for _, gen in ipairs(gens) do
-		if progress(gen) < 100 then
-			for _, part in ipairs(gen:GetDescendants()) do
-				if part:IsA("BasePart") and string.find(string.lower(part.Name), "generatorpoint") then
-					local d = (part.Position - root.Position).Magnitude
-					if d < bestDist then best, bestDist = part, d end
+-- Auto Generator: чинит сам, проверки не появляются, при маньяке отпускает
+do
+	local repairing, hidden, paused = nil, {}, 0
+	local nextTick, nextHook, lastValue, movedAt = 0, 0, -1, 0
+	local hud = text("TextLabel", {Text = "", Font = Enum.Font.GothamBold, TextSize = 13, Size = UDim2.fromOffset(180, 24),
+		AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -96), BackgroundColor3 = C.bg,
+		BackgroundTransparency = 0.2, Visible = false, Parent = gui})
+	corner(hud, 12)
+	local bar = new("Frame", {Position = UDim2.new(0, 8, 1, -4), BackgroundColor3 = Color3.fromRGB(60, 230, 90), Parent = hud})
+	local function remote(name)
+		local r = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+		local g = r and r:FindFirstChild("Generator")
+		return g and g:FindFirstChild(name)
+	end
+	local function nearestPoint(root)
+		local best, bestDist = nil, 10
+		for _, gen in ipairs(gens) do
+			if progress(gen) < 100 then
+				for _, part in ipairs(gen:GetDescendants()) do
+					if part:IsA("BasePart") and string.find(string.lower(part.Name), "generatorpoint") then
+						local d = (part.Position - root.Position).Magnitude
+						if d < bestDist then best, bestDist = part, d end
+					end
 				end
 			end
 		end
+		return best
 	end
-	return best
-end
-local function restoreChecks()
-	for _, c in ipairs(hidden) do c:Enable() end
-	hidden = {}
-	if hook then hook:Disconnect(); hook = nil end
-end
-local function skipChecks()
-	local trigger, result = remote("SkillCheckEvent"), remote("SkillCheckResultEvent")
-	if not (trigger and result and getconnections) then return end
-	for _, c in ipairs(getconnections(trigger.OnClientEvent)) do
-		c:Disable()
-		table.insert(hidden, c)
-	end
-	hook = trigger.OnClientEvent:Connect(function()
-		task.delay(0.6, function()
+	local function answer()
+		task.delay(0.5, function()
 			local _, root = character()
 			local point = repairing or (root and nearestPoint(root))
-			if on["Auto Generator"] and point then
+			local result = remote("SkillCheckResultEvent")
+			if on["Auto Generator"] and point and result then
 				result:FireServer("success", 1, point:FindFirstAncestorOfClass("Model"), point)
 			end
 		end)
+	end
+	local function unhook()
+		if hook then hook:Disconnect(); hook = nil end
+		for _, c in ipairs(hidden) do c:Enable() end
+		hidden = {}
+	end
+	-- повторяется каждые 3 с: после респауна игра подключает проверки заново
+	local function rehook()
+		local trigger = remote("SkillCheckEvent")
+		if not (trigger and getconnections and remote("SkillCheckResultEvent")) then return end
+		if hook then hook:Disconnect() end
+		hidden = getconnections(trigger.OnClientEvent)
+		for _, c in ipairs(hidden) do c:Disable() end
+		hook = trigger.OnClientEvent:Connect(answer)
+	end
+	bind(RunService.Heartbeat, function()
+		if os.clock() < nextTick then return end
+		nextTick = os.clock() + 0.25
+		local point
+		local h, root = character()
+		if on["Auto Generator"] and h then
+			if os.clock() >= nextScan then nextScan = os.clock() + 4; scanMap() end
+			if os.clock() >= nextHook then nextHook = os.clock() + 3; rehook() end
+			local ci = LP.Character:FindFirstChild("CheckInterractable")
+			if (ci and ci:GetAttribute("isRepairing")) or h.MoveDirection.Magnitude < 0.1 then point = nearestPoint(root) end
+			for _, p in ipairs(Players:GetPlayers()) do
+				local k = p ~= LP and p.Team and p.Team.Name == "Killer" and p.Character
+					and p.Character:FindFirstChild("HumanoidRootPart")
+				if point and k and (k.Position - root.Position).Magnitude < 16 then
+					point = nil
+					paused = os.clock() + 2
+				end
+			end
+		end
+		local event = remote("RepairEvent")
+		if point then
+			local gen = point:FindFirstAncestorOfClass("Model")
+			local value = gen and progress(gen) or 0
+			if value ~= lastValue then lastValue, movedAt = value, os.clock() end
+			hud.Text = "⚙ Чиню " .. math.floor(value) .. "%"
+			bar.Size = UDim2.new(0, math.clamp(value / 100, 0, 1) * 164, 0, 2)
+			-- прогресс замер (сбили ремонт): запускаю заново
+			if point == repairing and os.clock() - movedAt > 4 then
+				if event then event:FireServer(point, false) end
+				repairing, movedAt = nil, os.clock()
+			end
+		end
+		hud.Visible = point ~= nil or os.clock() < paused
+		if not point and os.clock() < paused then
+			hud.Text, bar.Size = "⚠ Пауза: маньяк рядом", UDim2.new(0, 0, 0, 0)
+		end
+		if point == repairing then return end
+		if event then
+			if repairing then event:FireServer(repairing, false) end
+			if point then event:FireServer(point, true) end
+		elseif point then
+			toast("Ремонт в этой игре не найден")
+		end
+		repairing = point
+	end)
+	section(tVD, "ГЕНЕРАТОРЫ")
+	toggle(tVD, "Auto Generator", function(v)
+		if v then rehook() else unhook() end
 	end)
 end
-bind(RunService.Heartbeat, function()
-	if os.clock() < nextRepair then return end
-	nextRepair = os.clock() + 0.25
-	local point
-	local h, root = character()
-	if on["Auto Generator"] and h then
-		if os.clock() >= nextScan then
-			nextScan = os.clock() + 4
-			scanMap()
+do
+	local nextCheck, told, busy = 0, {}, {}
+	local function where(pos)
+		local rel = workspace.CurrentCamera.CFrame:PointToObjectSpace(pos)
+		local a = math.deg(math.atan2(rel.X, -rel.Z))
+		return math.abs(a) < 45 and "впереди" or math.abs(a) > 135 and "сзади" or a > 0 and "справа" or "слева"
+	end
+	bind(RunService.Heartbeat, function()
+		if os.clock() < nextCheck or not (on["Rescue Alert"] or on["Gen Alert"]) then return end
+		nextCheck = os.clock() + 1
+		local _, root = character()
+		if not root then return end
+		if on["Rescue Alert"] then
+			for _, p in ipairs(Players:GetPlayers()) do
+				local c = p ~= LP and p.Character
+				local r = c and c:FindFirstChild("HumanoidRootPart")
+				if r then
+					local state = flag(p, c, {"IsHooked"}) and "на крюке" or flag(p, c, {"Knocked"}) and "лежит"
+					if state and told[p] ~= state then
+						toast("🆘 " .. p.DisplayName .. " " .. state .. " · " .. math.floor((r.Position - root.Position).Magnitude) .. " м " .. where(r.Position))
+					end
+					told[p] = state
+				end
+			end
 		end
-		if LP.Character:GetAttribute("isRepairing") or h.MoveDirection.Magnitude < 0.1 then point = nearestPoint(root) end
-	end
-	if point == repairing then return end
-	local event = remote("RepairEvent")
-	if event then
-		if repairing then event:FireServer(repairing, false) end
-		if point then event:FireServer(point, true) end
-	elseif point then
-		toast("Ремонт в этой игре не найден")
-	end
-	repairing = point
-end)
-section(tVD, "ГЕНЕРАТОРЫ")
-toggle(tVD, "Auto Generator", function(v)
-	if v then skipChecks() else restoreChecks() end
-end)
+		if on["Gen Alert"] then
+			if os.clock() >= nextScan then nextScan = os.clock() + 5; scanMap() end
+			for _, g in ipairs(gens) do
+				local n = tonumber(g:GetAttribute("PlayersRepairingCount")) or 0
+				if n > 0 and not busy[g] then
+					local pos = g:GetPivot().Position
+					toast("⚙ Чинят генератор · " .. math.floor((pos - root.Position).Magnitude) .. " м " .. where(pos))
+				end
+				busy[g] = n > 0
+			end
+		end
+	end)
+end
+section(tVD, "ВЫЖИВШИМ")
+toggle(tVD, "Auto Heal")
+toggle(tVD, "Rescue Alert")
+section(tVD, "МАНЬЯКУ И ДОКТОРУ")
+toggle(tVD, "Gen Alert")
+mirror(tVD, "Crosshair")
 section(tVD, "ПОМОЩЬ")
 mirror(tVD, "Speed Hack")
 slider(tVD, "Добавка скорости", "Boost", 5, 150)
@@ -1758,8 +1939,8 @@ end)
 
 -- ========== 5. Запуск и выгрузка ==========
 local function unload()
-	for _, set in ipairs(toggles) do pcall(set, false) end
 	alive = false
+	for _, set in ipairs(toggles) do pcall(set, false) end
 	for _, c in ipairs(conns) do c:Disconnect() end
 	gui:Destroy()
 	env.UniversalHubUnload = nil
@@ -1772,6 +1953,16 @@ end)
 button(tSet, "Rejoin (перезайти)", function()
 	game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
 end, true)
+button(tSet, "Запоминать включённое: " .. (S.Remember == 1 and "ДА" or "НЕТ"), function(b)
+	S.Remember = 1 - S.Remember
+	b.Text = "Запоминать включённое: " .. (S.Remember == 1 and "ДА" or "НЕТ")
+	save()
+end)
+button(tSet, "Звук о маньяке: " .. (S.Ping == 1 and "ДА" or "НЕТ"), function(b)
+	S.Ping = 1 - S.Ping
+	b.Text = "Звук о маньяке: " .. (S.Ping == 1 and "ДА" or "НЕТ")
+	save()
+end)
 button(tSet, "Unload (закрыть хаб)", unload, true)
 
 task.spawn(function()
@@ -1824,6 +2015,10 @@ end
 -- в MM2 и Violence District сразу открывается их вкладка
 for name in pairs(favs) do
 	if setters[name] then setFav(name, true) end
+end
+local skip = {Fly = true, Freeze = true, Spasm = true, Headstand = true, ["Play Dead"] = true}
+for _, n in ipairs(remembered) do
+	if setters[n] and not skip[n] then setters[n](true) end
 end
 local isVD = game:GetService("Teams"):FindFirstChild("Killer") ~= nil
 selectTab(tabs[MM2 and 5 or isVD and 6 or 1])
